@@ -3,6 +3,7 @@
 Run from the repo root:
     python3 scripts/capture_fixtures.py            # EIA and NOAA
     python3 scripts/capture_fixtures.py databento  # Databento only (costs a few cents)
+    python3 scripts/capture_fixtures.py cpc        # NOAA CPC degree-day files for Spec 3
 Standard library only, so it works before the virtualenv exists.
 API keys are read from .env and scrubbed from every saved file.
 """
@@ -82,6 +83,21 @@ def fetch(url):
         return r.status, r.read().decode("utf-8-sig", errors="replace")
 
 
+# Spec 3: one observed and one forecast file per weighting, plus a 2010 observed file to
+# check the layout has not changed across years.
+CPC_TARGETS = {
+    f"cpc_observed_2026_{f}": f"{CPC}/daily_data/2026/{f}"
+    for f in ("UtilityGas.Heating.txt", "Population.Heating.txt", "Population.Cooling.txt",
+              "StatesCONUS.Heating.txt", "StatesCONUS.Cooling.txt")
+}
+CPC_TARGETS["cpc_observed_2010_UtilityGas.Heating.txt"] = f"{CPC}/daily_data/2010/UtilityGas.Heating.txt"
+CPC_TARGETS.update({
+    f"cpc_forecast_2026_11_20_{f}": f"{CPC}/daily_forecasts_7day/2026/11/20/{f}"
+    for f in ("UtilityGas.Heating.txt", "Population.Heating.txt", "Population.Cooling.txt",
+              "StatesCONUS.Heating.txt", "StatesCONUS.Cooling.txt")
+})
+
+
 def scrub(text):
     return text.replace(KEY, "REDACTED").replace(DB_KEY, "REDACTED")
 
@@ -118,7 +134,8 @@ def main():
         capture_databento()
         check_leaks()
         return
-    for name, url in TARGETS.items():
+    targets = CPC_TARGETS if sys.argv[1:] == ["cpc"] else TARGETS
+    for name, url in targets.items():
         try:
             status, body = fetch(url)
             body = scrub(body)
