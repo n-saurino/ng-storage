@@ -1,3 +1,31 @@
+"""Weekly storage panel: one row per EIA report week (week-ending Friday).
+
+    from pipeline import panel
+    p = panel.build_storage_panel()                      # latest data
+    p = panel.build_storage_panel("2025-01-08 15:00")    # as known then (UTC)
+
+Columns, for l48 and each region (east, midwest, south_central, sc_salt,
+sc_nonsalt, mountain, pacific):
+    <name>_level      working gas in storage, Bcf
+    <name>_change     this week's level minus last week's (the model target)
+    <name>_change_ly  the change in the comparable week one year earlier
+    <name>_change_5y  mean change in the comparable weeks of the prior five years
+plus reclass_flag (True in EIA reclassification weeks; all False until the
+list in data/manual/reclassifications.csv exists).
+
+Conventions:
+  * The change is computed from levels, so it includes reclassifications;
+    those weeks are flagged and excluded from model fits. Calls are graded
+    against EIA's headline net change.
+  * The comparable week k years back is the report week whose Friday is
+    nearest the same calendar date; no match within 3 days gives NaN.
+    Benchmarks are blank until enough history exists (five years for _5y).
+  * Point-in-time reads go through store.as_of(); before the first pull
+    date (2026-11-14) history is EIA's revised data.
+  * Missing report weeks raise ValueError instead of being skipped, so a
+    change never silently spans two weeks.
+"""
+
 import pandas as pd
 from pipeline import store
 
@@ -15,22 +43,43 @@ SERIES_MAPPING = {
 SOURCE = "eia_storage"
 
 def build_storage_panel(cutoff=None) -> pd.DataFrame:
-    result = _levels_wide(cutoff)
+    levels = _levels_wide(cutoff)
+    changes = levels.diff()
+    pasts = []
+    for i in range(1,6):
+        matched = _same_week(changes.index, i)
+        past = changes.reindex(matched.values)
+        past.index = changes.index
+        pasts.append(past)
 
-    return result 
+    five_year = sum(pasts)/5
+    five_year = five_year.add_suffix("_change_5y")
+
+    panel = pd.concat([
+        levels.add_suffix("_level"),
+        changes.add_suffix("_change"),
+        pasts[0].add_suffix("_change_ly"),
+        five_year
+    ], axis=1) 
+    panel["reclass_flag"] = False
+
+    return panel 
 
 def _levels_wide(cutoff) -> pd.DataFrame:
-    results = store.as_of(SOURCE,cutoff) if cutoff is not None else store.latest(SOURCE)
-    wide = results.pivot(index="period", columns="series_id", values="value")
+    raw_levels = store.as_of(SOURCE,cutoff) if cutoff is not None else store.latest(SOURCE)
+    wide = raw_levels.pivot(index="period", columns="series_id", values="value")
     wide = wide.rename(columns=SERIES_MAPPING)
     wide.index = pd.to_datetime(wide.index) 
     wide = wide.sort_index()
+
     full_range = pd.date_range(start=wide.index[0], end=wide.index[-1], freq="W-FRI")
+
     wide = wide.reindex(full_range)
     wide = wide[list(SERIES_MAPPING.values())]
     wide.index.name = "week_ending"
     wide.columns.name = None
     missing = wide.index[wide.isna().any(axis=1)]
+
     if len(missing):
         shown = ", ".join(d.strftime("%Y-%m-%d") for d in missing[:5])
         more = f" (+{len(missing) - 5} more)" if len(missing) > 5 else ""
@@ -41,12 +90,16 @@ def _levels_wide(cutoff) -> pd.DataFrame:
 
     return wide
 
-def _same_week(index, years_back) -> ...:
-    return None
+def _same_week(index, years_back) -> pd.Series: 
+    targets = index - pd.DateOffset(years=years_back)
+    positions = index.get_indexer(targets, method="nearest") 
+    dates = index[positions]
+    gap = abs(dates - targets) 
+    matched = dates.where(gap <= pd.Timedelta(days=3))
+    return pd.Series(matched, index=index) 
 
 def main():
-    print(build_storage_panel().tail(10))
-    return None
+    print(build_storage_panel().tail(10)[["l48_level", "l48_change", "l48_change_ly", "l48_change_5y"]])
 
 if __name__ == "__main__":
     main()
