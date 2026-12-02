@@ -41,6 +41,16 @@ def _write_pull(weeks, l48_levels, pulled_at):
     _common.write_raw(df, "eia_storage", "storage_api", pulled_at)
 
 
+def _write_hdd(first_day, n_days, value, pulled_at=T1):
+    """Write fake observed gas-weighted CONUS HDD: n_days days of `value` from first_day."""
+    days = [d.date() for d in pd.date_range(first_day, periods=n_days, freq="D")]
+    df = pd.DataFrame({"series_id": "utility_gas:HDD:CONUS", "period": days, "valid_date": days,
+                       "value": float(value), "units": "degree days"})
+    df["pulled_at"] = pd.Timestamp(pulled_at)
+    df["source_url"] = "test"
+    _common.write_raw(df, "cpc_observed", "observed_test", pulled_at)
+
+
 def _fridays(start, n):
     """n consecutive Fridays as plain dates, starting at `start` (a Friday)."""
     return [d.date() for d in pd.date_range(start, periods=n, freq="W-FRI")]
@@ -53,6 +63,7 @@ def test_weekly_change_is_level_difference(raw_dir):
     # Arrange: three weeks of fake data, levels 3801, 3862, 3882.
     weeks = _fridays("2026-10-30", 3)
     _write_pull(weeks, [3801, 3862, 3882], T1)
+    _write_hdd("2026-10-01", 60, 10)   # weather covering those weeks
 
     # Act: build the panel from that data.
     p = panel.build_storage_panel()
@@ -95,6 +106,7 @@ def test_missing_week_raises(raw_dir):
 # 4. YOUR TURN: a cutoff only sees data pulled at or before it
 # ---------------------------------------------------------------------------
 def test_cutoff_excludes_later_pull(raw_dir):
+    _write_hdd("2026-10-01", 60, 10)   # weather covering those weeks
     weeks = _fridays("2026-10-30", 2)
     _write_pull(weeks, [3801, 3862], T1)
     more_weeks = _fridays("2026-10-30", 3)

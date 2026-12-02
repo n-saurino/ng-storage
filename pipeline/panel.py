@@ -40,7 +40,9 @@ SERIES_MAPPING = {
         "NW2_EPG0_SWO_R35_BCF": "pacific",
     }
 
-SOURCE = "eia_storage"
+EIA_SOURCE = "eia_storage"
+CPC_SOURCE = "cpc_observed"
+GAS_HDD_SERIES = "utility_gas:HDD:CONUS"
 
 def build_storage_panel(cutoff=None) -> pd.DataFrame:
     levels = _levels_wide(cutoff)
@@ -59,14 +61,15 @@ def build_storage_panel(cutoff=None) -> pd.DataFrame:
         levels.add_suffix("_level"),
         changes.add_suffix("_change"),
         pasts[0].add_suffix("_change_ly"),
-        five_year
+        five_year,
+        _weekly_hdd(cutoff).reindex(levels.index)
     ], axis=1) 
     panel["reclass_flag"] = False
 
     return panel 
 
 def _levels_wide(cutoff) -> pd.DataFrame:
-    raw_levels = store.as_of(SOURCE,cutoff) if cutoff is not None else store.latest(SOURCE)
+    raw_levels = store.as_of(EIA_SOURCE,cutoff) if cutoff is not None else store.latest(EIA_SOURCE)
     wide = raw_levels.pivot(index="period", columns="series_id", values="value")
     wide = wide.rename(columns=SERIES_MAPPING)
     wide.index = pd.to_datetime(wide.index) 
@@ -85,7 +88,7 @@ def _levels_wide(cutoff) -> pd.DataFrame:
         more = f" (+{len(missing) - 5} more)" if len(missing) > 5 else ""
         raise ValueError(
             f"storage panel has {len(missing)} missing week(s): {shown}{more} "
-            f"(source {SOURCE}, cutoff {cutoff})"
+            f"(source {EIA_SOURCE}, cutoff {cutoff})"
         )
 
     return wide
@@ -97,6 +100,23 @@ def _same_week(index, years_back) -> pd.Series:
     gap = abs(dates - targets) 
     matched = dates.where(gap <= pd.Timedelta(days=3))
     return pd.Series(matched, index=index) 
+
+def _weekly_hdd(cutoff) -> pd.Series:
+    # one gas-weighted HDD total per-week ending Friday
+    observed = store.latest(CPC_SOURCE)
+    gas_hdd_rows = observed[observed["series_id"] == GAS_HDD_SERIES].copy()
+    gas_hdd_rows["valid_date"] = pd.to_datetime(gas_hdd_rows["valid_date"])
+    daily_hdd = gas_hdd_rows.set_index("valid_date")["value"]
+    # incorporate cutoff date so we don't see future weather when running a backtest
+    if cutoff is not None:
+        daily_hdd = daily_hdd[daily_hdd.index.date < pd.Timestamp(cutoff).date()]
+    by_week = daily_hdd.resample("W-FRI",closed="left", label="right")
+    weekly_hdd = by_week.sum()
+    days_per_week = by_week.count()
+    hdd_gw = weekly_hdd.where(days_per_week == 7)
+    hdd_gw = hdd_gw.rename("hdd_gw")
+    hdd_gw.index.name = "week_ending"
+    return hdd_gw
 
 def main():
     print(build_storage_panel().tail(10)[["l48_level", "l48_change", "l48_change_ly", "l48_change_5y"]])
