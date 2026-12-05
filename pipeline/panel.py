@@ -99,10 +99,23 @@ def _same_week(index, years_back) -> pd.Series:
     dates = index[positions]
     gap = abs(dates - targets) 
     matched = dates.where(gap <= pd.Timedelta(days=3))
+
     return pd.Series(matched, index=index) 
 
 def _weekly_hdd(cutoff) -> pd.Series:
     # one gas-weighted HDD total per-week ending Friday
+    daily_hdd = _daily_hdd(cutoff) 
+    by_week = daily_hdd.resample("W-FRI",closed="left", label="right")
+    weekly_hdd = by_week.sum()
+    days_per_week = by_week.count()
+    hdd_gw = weekly_hdd.where(days_per_week == 7)
+    hdd_gw = hdd_gw.rename("hdd_gw")
+    hdd_gw.index.name = "week_ending"
+
+    return hdd_gw
+
+def _daily_hdd(cutoff) -> pd.Series:
+    # daily hdd gas-weighted
     observed = store.latest(CPC_SOURCE)
     gas_hdd_rows = observed[observed["series_id"] == GAS_HDD_SERIES].copy()
     gas_hdd_rows["valid_date"] = pd.to_datetime(gas_hdd_rows["valid_date"])
@@ -110,13 +123,8 @@ def _weekly_hdd(cutoff) -> pd.Series:
     # incorporate cutoff date so we don't see future weather when running a backtest
     if cutoff is not None:
         daily_hdd = daily_hdd[daily_hdd.index.date < pd.Timestamp(cutoff).date()]
-    by_week = daily_hdd.resample("W-FRI",closed="left", label="right")
-    weekly_hdd = by_week.sum()
-    days_per_week = by_week.count()
-    hdd_gw = weekly_hdd.where(days_per_week == 7)
-    hdd_gw = hdd_gw.rename("hdd_gw")
-    hdd_gw.index.name = "week_ending"
-    return hdd_gw
+
+    return daily_hdd
 
 def main():
     print(build_storage_panel().tail(10)[["l48_level", "l48_change", "l48_change_ly", "l48_change_5y"]])
