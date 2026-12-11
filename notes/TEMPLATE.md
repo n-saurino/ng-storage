@@ -39,6 +39,8 @@ Contract: ___ (MNG micro for orders). Reference settle on ___: ___
 | within ±___ Bcf | no trade | | | | | |
 | ___ Bcf or more bullish | | | | | | |
 
+Entry orders are good till 10:35 ET: they can only fill on the reaction to the print. Cancel anything unfilled.
+
 ## 5. What would prove me wrong
 
 ## 6. Grade (Thursday afternoon, after the release)
